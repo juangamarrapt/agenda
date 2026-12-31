@@ -241,8 +241,11 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 // Escucha hasta que se pulsa Listo. Chrome corta en cada pausa: se vuelve a abrir solo y se va sumando lo dicho.
 // Con «manos libres» espera a oír «oye agenda» mientras la página está abierta y a la vista.
 const QUIET = 60000, REST = 1800000, FATAL = ["not-allowed", "service-not-allowed", "audio-capture", "network", "language-not-supported"]; let ear = null, free = false, lock = null, restUntil = 0;
-const WORD = /(?:^|[\s,.;])(?:y\s+)?(?:ap[uú]nta|env[ií]a)\s?lo[\s.,!]*$/i;   // al final de lo dicho: se envía solo
-const WAKE = /^.*?(?:^|[\s,.])(?:oye|oie|hoy|ey|hey|hei|hola)[\s,]+(?:a\s+|mi\s+|la\s+)?agenda(?=$|[\s,.])[\s,.]*/i;   // despierta al micrófono
+const WORD = /(?:^|[\s,.;])(?:y\s+)?(?:ap[uú]nta(?:me)?|env[ií]a(?:me)?|gu[aá]rda(?:me)?)\s?l[oa]s?[\s.,!]*$/i;   // al final de lo dicho: se envía solo
+// Despierta al micrófono. Google oye «oye agenda» de muchas maneras (hoy hay agenda, oye genda, oyagenda, oye hacienda): valen todas.
+const HEY = "(?:oye[ns]?|oie|oy[eé]?|o\\s?ya|joya|olla|hoy|ey|hey|hei|ei|eh|hola|ok|okey|vale)", GEND = "(?:h?a\\s?)?(?:[gjy]h?end[ao]s?|llendas?)", LIKE = "(?:" + GEND + "|h?agendar?(?:me)?|hacienda|agencia|ajena|leyenda)", END = "(?=$|[\\s,.:;!?])[\\s,.:;!?]*";
+const WAKES = [new RegExp("^.*?(?:^|[\\s,.¡¿])" + HEY + "[\\s,.]*(?:(?:hay|a|mi|la|el|l[ae]|de)[\\s,]+)?" + LIKE + END, "i"), new RegExp("^(?:(?!(?:la|las|una|tu|su|esta|esa|en|de|con|otra|qué|que)\\s)\\S{1,5}[\\s,]+)?a[gj]enda" + END, "i")];
+const cutWake = t => { for (const w of WAKES) if (w.test(t)) return t.replace(w, ""); return null; };
 const clean = t => t.replace(/\s+/g, " ").trim();
 let audio = null;
 const wakeAudio = () => { try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); if (audio.state !== "running") audio.resume().catch(() => {}); } catch {} };
@@ -253,7 +256,7 @@ const chime = on => {   // sube: conectado. Baja: desconectado
 };
 addEventListener("pointerdown", wakeAudio, { passive: true });
 const show = on => { $("talk").hidden = !on; document.body.classList.toggle("talking", on); if (on) $("ready").focus(); };
-const said = e => { const all = clean(e.done + " " + e.now); return e.woke ? all.replace(WAKE, "") : all; };
+const said = e => { const all = clean(e.done + " " + e.now); return e.woke ? cutWake(all) ?? all : all; };
 const shut = (e, abort) => { ear = null; for (const k of ["timer", "quiet", "word"]) clearTimeout(e[k]); try { abort ? e.rec?.abort() : e.rec?.stop(); } catch {} };
 const WHY = f => (/not-allowed/.test(f) ? "Toca el micrófono y dale a Permitir. Si no sale, actívalo en los permisos de Chrome." : f === "audio-capture" ? "No encuentro el micrófono." : f === "network" ? "El dictado necesita internet." : "Aquí no puedo escuchar en español.");
 const finish = async how => {   // how: "send", "keep" o "cancel"
@@ -271,20 +274,22 @@ const active = e => {   // de esperar a escuchar
   e.standby = false; e.before = clean($("text").value); hideToast(); $("live").textContent = said(e); $("hint").textContent = "Te escucho, sin prisa. Al acabar, di «apúntalo» o pulsa el botón."; show(true); tell(""); e.wake();
 };
 const heard = e => {
-  if (e.standby) { if (!WAKE.test(clean(e.now))) return; e.woke = true; active(e); e.live = true; chime(true); }
+  if (e.standby) { if (cutWake(e.now) === null) { if (e.now && !$("text").value) tell("He oído «" + e.now.slice(-60) + "». Para apuntar, di «oye agenda»."); return; } e.woke = true; active(e); e.live = true; chime(true); }
   const all = said(e); $("live").textContent = all; e.wake(); clearTimeout(e.word); if (WORD.test(all)) e.word = setTimeout(() => ear === e && done(), 700);
 };
 const open = e => {
-  const r = e.rec = new SR(), t0 = Date.now(); r.lang = "es-ES"; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+  const r = e.rec = new SR(), t0 = Date.now(); r.lang = "es-ES"; r.interimResults = true; r.continuous = false; r.maxAlternatives = 5;
   r.onstart = () => { if (ear === e && !e.standby && !e.live) { e.live = true; chime(true); } };
-  r.onresult = v => { if (ear !== e) return; e.now = clean([...v.results].map(x => x[0].transcript).join(" ")); heard(e); };
+  r.onresult = v => { if (ear !== e) return; const rs = [...v.results], alt = k => clean(rs.map(x => (x[k] || x[0]).transcript).join(" ")), n = Math.max(1, ...rs.map(x => x.length || 1)); e.now = alt(0);
+    if (e.standby || (e.woke && !e.done)) for (let k = 0; k < n; k++) if (cutWake(alt(k)) !== null) { e.now = alt(k); break; }   // vale cualquiera de las interpretaciones de Google
+    heard(e); };
   r.onerror = v => { if (FATAL.includes(v.error)) e.fail = v.error; };
   r.onend = () => {
     if (ear !== e) return;
     if (e.standby) {
       e.now = ""; if (e.fail) { const f = e.fail; shut(e); setFree(false); return tell(WHY(f)); }
       if (Date.now() > restUntil) { shut(e); setFree(false); return tell("He quitado Manos libres tras media hora sin usarlo."); }
-      e.short = Date.now() - t0 < 600 ? Math.min(e.short + 1, 6) : 0; clearTimeout(e.timer); e.timer = setTimeout(() => ear === e && open(e), 200 + e.short * 700); return;
+      e.short = Date.now() - t0 < 600 ? Math.min(e.short + 1, 5) : 0; clearTimeout(e.timer); e.timer = setTimeout(() => ear === e && open(e), 60 + (e.short > 2 ? (e.short - 2) * 400 : 0)); return;
     }
     e.done = clean(e.done + " " + e.now); e.now = ""; if (e.ending || WORD.test(said(e))) return finish("send"); if (e.fail) return finish("keep"); clearTimeout(e.timer); e.timer = setTimeout(() => ear === e && !e.ending && open(e), 120);
   };
@@ -297,7 +302,7 @@ const listen = () => {
   if (ear) shut(ear, true);
   const e = fresh(false); active(e); open(e);
 };
-const standby = () => { if (!free || ear || busy || document.hidden || !SR) return; if (!$("text").value) tell("Di «oye agenda» cuando quieras."); open(fresh(true)); };
+const standby = () => { if (!free || ear || busy || document.hidden || !SR) return; if (!$("text").value) tell("Esperando. Di «oye agenda»."); open(fresh(true)); };
 const setFree = async (on, byHand) => {
   free = on; $("free").ariaChecked = on; document.body.classList.toggle("free", on); try { localStorage.setItem("mi-agenda-libre", on ? "1" : ""); } catch {}
   if (!on) { if (ear?.standby) shut(ear, true); lock?.release().catch(() => {}); lock = null; if (byHand) tell("Manos libres quitado.", 3); return; }
