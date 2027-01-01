@@ -6,8 +6,8 @@
  "start_url": "/agenda/",
  "scope": "/agenda/",
  "display": "standalone",
- "background_color": "#8a1c34",
- "theme_color": "#8a1c34",
+ "background_color": "#16181c",
+ "theme_color": "#16181c",
  "icons": [
   {
    "src": "icono-192.png",

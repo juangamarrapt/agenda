@@ -9,6 +9,7 @@ self.addEventListener("fetch", e => {
     await (await caches.open("compartido")).put("texto", new Response(text));
     return Response.redirect("./?compartido=1", 303);
   })());
+  if (u.pathname.endsWith(".woff2")) return e.respondWith((async () => { const c = await caches.open(SHELL), k = await c.match(u.pathname); if (k) return k; const r = await fetch(e.request); if (r.ok) c.put(u.pathname, r.clone()); return r; })());
   if (e.request.mode !== "navigate" || !/\/agenda\/(index\.html)?$/.test(u.pathname)) return;
   e.respondWith((async () => {   // siempre la última versión; si no hay red, la guardada
     const c = await caches.open(SHELL);
